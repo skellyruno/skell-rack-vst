@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "repository": "skellyruno/skell-rack-vst",
+  "quick4_commit": "e805e0724ac71ddf58d048eaf4817a8f5660dc99",
+  "inspected_commit": "063a8d50071816c07785762de44bb9786b7c7033",
+  "inspected_cmake_blob": "c5e3eb3a5fcd0286acb99f8a23319209064d49df",
+  "mode": "custom-renderer",
+  "profile": null,
+  "target": "SkellRackTourScreenshots",
+  "option": "SKELL_RACK_UI_TOUR_SCREENSHOTS",
+  "juce_tag": "8.0.0",
+  "verification": "preflight-only; native exact-revision checks required"
+}
