@@ -2,12 +2,18 @@ name: Build VST3 Plugin
 
 on:
   pull_request:
-    branches: [main, fix/preset-xml-nonfinite-sanitize-20261119]
+    branches: [main, fix/preset-xml-nonfinite-sanitize-20261119, fix/user-preset-factory-name-collision-20261119]
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  RACK_SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
   build:
@@ -23,6 +29,12 @@ jobs:
       uses: actions/checkout@v4
       with:
         submodules: recursive
+        ref: ${{ env.RACK_SOURCE_COMMIT }}
+        persist-credentials: false
+
+    - name: Verify exact source revision
+      shell: bash
+      run: test "$(git rev-parse HEAD)" = "$RACK_SOURCE_COMMIT"
 
     - name: Configure CMake
       run: >
@@ -37,14 +49,18 @@ jobs:
       with:
         python-version: '3.12'
 
-    # JUCE emits trailing commas in moduleinfo.json; normalize only the manifest,
-    # then require strict JSON and the exact shipping plugin identity before upload.
+    # Stage exactly one VST3 and normalize only its copied manifest.
     - name: Normalize and validate VST3 metadata as strict JSON
       shell: pwsh
       run: |
-        $vst = Get-ChildItem -Path build/ModularFXSuite_artefacts/Release/VST3 -Directory -Filter '*.vst3' | Select-Object -First 1
-        if (-not $vst) { throw 'Shipping Modular FX Suite VST3 bundle missing' }
-        $moduleinfo = Join-Path $vst.FullName 'Contents/Resources/moduleinfo.json'
+        $bundles = @(Get-ChildItem -Path build/ModularFXSuite_artefacts/Release/VST3 -Directory -Filter '*.vst3')
+        if ($bundles.Count -ne 1) { throw "Expected one Modular FX Suite VST3, found $($bundles.Count)" }
+        $stage = Join-Path $PWD 'preview-vst3'
+        if (Test-Path -LiteralPath $stage) { throw 'Refusing to reuse VST3 staging directory' }
+        New-Item -ItemType Directory -Path $stage | Out-Null
+        Copy-Item -LiteralPath $bundles[0].FullName -Destination $stage -Recurse
+        $plugin = Join-Path $stage $bundles[0].Name
+        $moduleinfo = Join-Path $plugin 'Contents/Resources/moduleinfo.json'
         if (-not (Test-Path -LiteralPath $moduleinfo -PathType Leaf)) { throw 'VST3 moduleinfo.json missing' }
         & python tools/normalize_vst3_moduleinfo.py --self-test
         if ($LASTEXITCODE -ne 0) { throw 'VST3 metadata normalizer self-test failed' }
@@ -59,11 +75,21 @@ jobs:
     - name: Run Preset XML Regression
       run: ctest --test-dir build -C Release --output-on-failure
 
-    # Package Windows build outputs as downloadable artifacts
-    - name: Upload Windows VST3 Artifact
-      if: runner.os == 'Windows'
+    - name: Validate staged Windows VST3
+      uses: Tracktion/pluginval/validate@v2.0.0-beta3
+      with:
+        plugins: preview-vst3/*.vst3
+        strictness-level: 5
+        pluginval-version: v2.0.0-beta3
+
+    - name: Explain public repository artifact withholding
+      if: github.event.repository.private != true
+      run: Write-Output "::notice::Validated VST3 will not be published from a public repository."
+
+    - name: Upload verified Windows VST3 (private repository only)
+      if: runner.os == 'Windows' && github.event.repository.private == true
       uses: actions/upload-artifact@v4
       with:
         name: ModularFXSuite-VST3-Windows
-        path: build/ModularFXSuite_artefacts/Release/VST3/*.vst3
-
+        path: preview-vst3/*.vst3
+        if-no-files-found: error
